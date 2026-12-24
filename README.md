@@ -5,6 +5,8 @@ A desktop viewer for [OpenUSD](https://openusd.org/) files, built with Tkinter a
 ## Features
 
 - **Open USD files** — `.usd`, `.usda`, `.usdc`, `.usdz`
+- **Open from Explorer** — double-click a USD file, or right-click it and choose "Open with Tkinter USD 3D Viewer" (see [Opening files from Windows Explorer](#opening-files-from-windows-explorer))
+- **Variant switching** — a dropdown per variant set on the stage's default prim; the camera stays put when only materials change, and reframes when the geometry's bounds change. The file is never modified
 - **Orbit camera** — drag to rotate, scroll to zoom (relative zoom that scales with the loaded asset's size)
 - **Auto-framing** — the camera centers and fits itself to whatever geometry is loaded, computed from the stage's world-space bounding box
 - **Shading modes** — Shaded (materials + lighting), Solid (lit, materials ignored), Wireframe, and Normals (Storm's eye-space normal AOV)
@@ -27,7 +29,7 @@ conda env create -f environment.yml
 
 ### Windows installer
 
-Windows users who don't want to use conda/the terminal can instead install the app via a self-contained `.exe` installer, which adds a "Tkinter USD 3D Viewer" Start Menu shortcut that launches the app directly (no console window, no `conda activate`).
+Windows users who don't want to use conda/the terminal can instead install the app via a self-contained `.exe` installer, which adds a "Tkinter USD 3D Viewer" Start Menu shortcut that launches the app directly (no console window, no `conda activate`) and makes USD files open with it from Explorer.
 
 To build the installer yourself:
 
@@ -46,6 +48,27 @@ conda run -n tkinter-usd-3d-viewer python app.py
 
 `conda run` launches the app directly in the environment with no activation step. If you'd rather activate the environment for your terminal session and then just run `python app.py` repeatedly, use `conda activate tkinter-usd-3d-viewer` instead — but note that on Windows, `conda activate` only works in PowerShell/cmd after running `conda init powershell` (or `conda init cmd.exe`) once; it works out of the box in the Anaconda Prompt shortcut the installer creates, or in bash/zsh after `conda init bash`/`conda init zsh`.
 
+To open a file straight away, pass its path:
+
+```sh
+conda run -n tkinter-usd-3d-viewer python app.py path/to/scene.usda
+```
+
+### Opening files from Windows Explorer
+
+The Windows installer sets this up. When running from source, do it once (no admin rights needed):
+
+```sh
+conda run -n tkinter-usd-3d-viewer python app.py --register
+```
+
+- **Right-click** a USD file → "Open with Tkinter USD 3D Viewer". On Windows 11 this is under "Show more options"; the viewer is also listed in the regular "Open with" submenu.
+- **Double-click** opens the viewer unless the extension already has a default app, which is left alone. To switch, use right-click → "Open with" → "Choose another app" → "Always". Windows may also ask you to pick an app the first time.
+
+The registration points at this folder and this conda environment, so run `--register` again if either moves. `--unregister` removes it.
+
+### Controls
+
 Click **Open USD File** to load a stage, then:
 
 | Action | Control |
@@ -54,6 +77,7 @@ Click **Open USD File** to load a stage, then:
 | Zoom | Mouse wheel |
 | Reset view | "Reset View" button |
 | Change shading | "Shading" dropdown |
+| Switch variant | Variant dropdowns (shown when the stage has variants) |
 | Toggle bounding box | "Bounding Box" checkbox |
 | Toggle grid | "Grid" checkbox |
 | Change background | "Background" dropdown |
@@ -64,8 +88,10 @@ Click **Open USD File** to load a stage, then:
 
 | File | Responsibility |
 | --- | --- |
-| `app.py` | Entry point — launches the Tk application |
+| `app.py` | Entry point — launches the Tk application, optionally opening a file given on the command line |
 | `main_window.py` | `USDViewerTk` — the main window: toolbar, playback controls, file loading, and hot-reload |
+| `variants.py` | Lists and switches the default prim's variant sets, on the session layer |
+| `file_association.py` | Windows Explorer integration (`--register` / `--unregister`), per user |
 | `viewport.py` | `USDGLViewport` — the OpenGL Tkinter widget: orbit camera, Hydra (`UsdImagingGL.Engine`) rendering, grid/bbox overlays, mouse input |
 | `gl_helpers.py` | Generic OpenGL helper — `Gf.Matrix4d` to `glLoadMatrixd` layout conversion |
 | `constants.py` | Shared background-color constants |

@@ -133,7 +133,11 @@ class USDGLViewport(OpenGLFrame):
         self.tkMakeCurrent()
         self.engine = UsdImagingGL.Engine()
 
-    def load_stage(self, stage, time_code=Usd.TimeCode.Default()):
+    def load_stage(self, stage, time_code=Usd.TimeCode.Default(), keep_camera_if_same_bounds=False):
+        """`keep_camera_if_same_bounds` is for variant switches: a material-only
+        change keeps the current view (so looks can be compared), while a
+        change of geometry reframes."""
+        previous_bounds = (self.bbox_min, self.bbox_max)
         self.stage = stage
         self.time_code = time_code
         self.up_axis_rotation = UP_AXIS_ROTATIONS.get(UsdGeom.GetStageUpAxis(stage))
@@ -153,7 +157,9 @@ class USDGLViewport(OpenGLFrame):
         self._implicit_overrides = implicit_surfaces.apply_overrides(stage, time_code, self.tessellation_segments)
         if self.engine is not None:
             self._create_engine()
-        self.frame_camera_on_geometry()
+        self._update_bounds()
+        if not keep_camera_if_same_bounds or (self.bbox_min, self.bbox_max) != previous_bounds:
+            self.frame_camera_on_geometry()
         self.tkExpose(None)
 
     def set_time(self, stage, time_code, force=False):
@@ -192,13 +198,21 @@ class USDGLViewport(OpenGLFrame):
         """Recenter and pull the orbit camera back so whatever was just
         loaded is actually in view, regardless of the asset's scale/position."""
         self.rot_x, self.rot_y = self.DEFAULT_ROT_X, self.DEFAULT_ROT_Y
+        self._update_bounds()
+        if self.bbox_min is None:
+            self.center = Gf.Vec3d(0, 0, 0)
+            self.cam_dist = 10.0
+            return
+        self.center = (self.bbox_min + self.bbox_max) / 2.0
+        half_fov = math.radians(45.0 / 2.0)
+        self.cam_dist = max(1.0, (self.radius / math.sin(half_fov)) * 1.2)
 
+    def _update_bounds(self):
+        """Recompute bbox_min/bbox_max/radius without moving the camera."""
         bbox_cache = UsdGeom.BBoxCache(self.time_code, BBOX_PURPOSES)
         world_range = bbox_cache.ComputeWorldBound(self.stage.GetPseudoRoot()).ComputeAlignedRange()
 
         if world_range.IsEmpty():
-            self.center = Gf.Vec3d(0, 0, 0)
-            self.cam_dist = 10.0
             self.radius = 10.0
             self.bbox_min = None
             self.bbox_max = None
@@ -220,10 +234,7 @@ class USDGLViewport(OpenGLFrame):
 
         self.bbox_min = mins
         self.bbox_max = maxs
-        self.center = (mins + maxs) / 2.0
         self.radius = radius if radius > 1e-9 else 1.0
-        half_fov = math.radians(45.0 / 2.0)
-        self.cam_dist = max(1.0, (self.radius / math.sin(half_fov)) * 1.2)
 
     def _orbit_rotation(self):
         """Turntable orbit: yaw about the *world* up axis first, then pitch

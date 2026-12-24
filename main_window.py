@@ -1,11 +1,12 @@
 import os
 import tkinter as tk
-from tkinter import filedialog
+from tkinter import filedialog, messagebox
 
 from pxr import Usd
 
 import implicit_surfaces
 import settings
+import variants
 from viewport import USDGLViewport
 
 
@@ -71,6 +72,10 @@ class USDViewerTk(tk.Tk):
                                            command=self.on_quality_changed)
         self.quality_menu.pack(side=tk.LEFT, padx=(2, 0))
 
+        # One dropdown per variant set of the open stage; only packed (between
+        # the toolbar and the viewport) while there is something to pick.
+        self.variant_bar = tk.Frame(self)
+
         # No explicit width/height here -- pack(fill=BOTH, expand=True) sizes
         # the viewport from whatever room remains after the rows above/below
         # claim their own natural size. Requesting the *window's* full size
@@ -116,10 +121,13 @@ class USDViewerTk(tk.Tk):
         non-viewport row's natural height, leaving the viewport itself a
         small but usable minimum."""
         self.update_idletasks()
+        variant_bar_shown = bool(self.variant_bar.winfo_manager())
         min_width = max(self.open_bar.winfo_reqwidth(), self.toolbar.winfo_reqwidth(),
+                         self.variant_bar.winfo_reqwidth() if variant_bar_shown else 0,
                          self.playback.winfo_reqwidth(), self.status.winfo_reqwidth())
         min_height = (self.open_bar.winfo_reqheight() + self.toolbar.winfo_reqheight() +
-                      self.playback.winfo_reqheight() + self.status.winfo_reqheight())
+                      self.playback.winfo_reqheight() + self.status.winfo_reqheight() +
+                      (self.variant_bar.winfo_reqheight() if variant_bar_shown else 0))
         self.minsize(max(min_width, 200), min_height + 150)
 
     def _check_hot_reload(self):
@@ -149,6 +157,7 @@ class USDViewerTk(tk.Tk):
             self.status.config(text=f"Hot-reload failed for {os.path.basename(self.stage_path)}: {exc}")
             return  # syntax error mid-save; keep showing the last good version and retry on the next save
 
+        self._refresh_variant_bar()
         if self._safe_set_time(Usd.TimeCode(self.time_var.get()), force=True):
             self.status.config(text=f"Hot-reloaded: {os.path.basename(self.stage_path)}")
 
@@ -196,13 +205,24 @@ class USDViewerTk(tk.Tk):
         file_path = filedialog.askopenfilename(
             filetypes=[("USD Files", "*.usd *.usda *.usdc *.usdz")]
         )
-        if not file_path:
-            return
+        if file_path:
+            self.open_path(file_path)
 
+    def open_path(self, file_path):
+        """Open a USD file from the dialog, the command line or Explorer. On
+        failure, whatever was open before stays open."""
+        file_path = os.path.abspath(file_path)
         self.stop_playback()
-        new_stage = Usd.Stage.Open(file_path)
-        if new_stage is None:
+        try:
+            if not os.path.isfile(file_path):
+                raise FileNotFoundError("The file does not exist.")
+            new_stage = Usd.Stage.Open(file_path)
+        except Exception as exc:  # Tf.ErrorException for unreadable/invalid USD
             self.status.config(text=f"Failed to open: {file_path}")
+            # The app usually runs without a console, so say why in a dialog.
+            # Tf errors carry the readable part in .commentary; str() adds C++ traces.
+            reason = "\n".join(getattr(arg, "commentary", "") for arg in exc.args).strip() or str(exc)
+            messagebox.showerror("Can't open USD file", f"{file_path}\n\n{reason}", parent=self)
             return
 
         self.stage = new_stage
@@ -215,12 +235,38 @@ class USDViewerTk(tk.Tk):
         self.btn_open.config(text="Open Another USD File")
 
         initial_time = self._setup_playback_range()
+        self._refresh_variant_bar()
         self.viewport.load_stage(self.stage, initial_time)
 
         if self.viewport.bbox_min is None:
             self.status.config(text="Opened, but found no geometry to render")
         else:
             self.status.config(text=f"Rendered {filename}")
+
+    def _refresh_variant_bar(self):
+        for child in self.variant_bar.winfo_children():
+            child.destroy()
+        choices = variants.list_choices(self.stage)
+        for name, options, selection in choices:
+            tk.Label(self.variant_bar, text=f"{name}:").pack(side=tk.LEFT)
+            var = tk.StringVar(value=selection or "(none)")
+            menu = tk.OptionMenu(self.variant_bar, var, *options,
+                                 command=lambda option, name=name: self.on_variant_changed(name, option))
+            menu.pack(side=tk.LEFT, padx=(2, 10))
+        if choices:
+            self.variant_bar.pack(side=tk.TOP, fill=tk.X, padx=5, pady=(0, 5), before=self.viewport)
+        else:
+            self.variant_bar.pack_forget()
+        self.after_idle(self._apply_dynamic_minsize)
+
+    def on_variant_changed(self, set_name, option):
+        time_code = self.viewport.time_code
+        variants.select(self.stage, set_name, option)
+        self.viewport.load_stage(self.stage, time_code, keep_camera_if_same_bounds=True)
+        self.status.config(text=f"Variant {set_name}: {option}")
+        # A variant can bring its own nested sets. Deferred because this runs
+        # inside the callback of a menu the refresh destroys.
+        self.after_idle(self._refresh_variant_bar)
 
     def _setup_playback_range(self):
         has_range = self.stage.HasAuthoredTimeCodeRange()
