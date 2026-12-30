@@ -1,5 +1,5 @@
 name: TkinterUsdViewer
-version: "0.2.0"
+version: "0.3.0"
 channels:
   - conda-forge
 specs:
@@ -17,6 +17,7 @@ icon_image: icon.ico
 license_file: LICENSE.txt
 
 extra_files:
+  - ../animations.py: animations.py
   - ../app.py: app.py
   - ../constants.py: constants.py
   - ../file_association.py: file_association.py
