@@ -133,10 +133,11 @@ class USDGLViewport(OpenGLFrame):
         self.tkMakeCurrent()
         self.engine = UsdImagingGL.Engine()
 
-    def load_stage(self, stage, time_code=Usd.TimeCode.Default(), keep_camera_if_same_bounds=False):
+    def load_stage(self, stage, time_code=Usd.TimeCode.Default(), keep_camera_if_same_bounds=False,
+                   keep_camera=False):
         """`keep_camera_if_same_bounds` is for variant switches: a material-only
         change keeps the current view (so looks can be compared), while a
-        change of geometry reframes."""
+        change of geometry reframes. `keep_camera` never reframes."""
         previous_bounds = (self.bbox_min, self.bbox_max)
         self.stage = stage
         self.time_code = time_code
@@ -158,8 +159,18 @@ class USDGLViewport(OpenGLFrame):
         if self.engine is not None:
             self._create_engine()
         self._update_bounds()
-        if not keep_camera_if_same_bounds or (self.bbox_min, self.bbox_max) != previous_bounds:
+        unchanged = (self.bbox_min, self.bbox_max) == previous_bounds
+        if not (keep_camera or (keep_camera_if_same_bounds and unchanged)):
             self.frame_camera_on_geometry()
+        self.tkExpose(None)
+
+    def reload_animation(self, time_code):
+        """Draw the stage again after its animation binding changed, keeping
+        the camera. A fresh engine, so no skinning state is carried over."""
+        if self.engine is not None:
+            self._create_engine()
+        self.set_time(self.stage, time_code)
+        self._update_bounds()
         self.tkExpose(None)
 
     def set_time(self, stage, time_code, force=False):

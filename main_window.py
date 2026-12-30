@@ -4,6 +4,7 @@ from tkinter import filedialog, messagebox
 
 from pxr import Usd
 
+import animations
 import implicit_surfaces
 import settings
 import variants
@@ -72,8 +73,9 @@ class USDViewerTk(tk.Tk):
                                            command=self.on_quality_changed)
         self.quality_menu.pack(side=tk.LEFT, padx=(2, 0))
 
-        # One dropdown per variant set of the open stage; only packed (between
-        # the toolbar and the viewport) while there is something to pick.
+        # One dropdown per animation choice and variant set of the open stage;
+        # only packed (between the toolbar and the viewport) while there is
+        # something to pick.
         self.variant_bar = tk.Frame(self)
 
         # No explicit width/height here -- pack(fill=BOTH, expand=True) sizes
@@ -104,6 +106,7 @@ class USDViewerTk(tk.Tk):
         self.stage = None
         self.stage_path = None
         self.stage_mtime = None
+        self.animation_choices = {}  # binder path -> animation path picked by the user
         self.playing = False
         self.fps = 24.0
         self._play_job = None
@@ -157,8 +160,9 @@ class USDViewerTk(tk.Tk):
             self.status.config(text=f"Hot-reload failed for {os.path.basename(self.stage_path)}: {exc}")
             return  # syntax error mid-save; keep showing the last good version and retry on the next save
 
+        self._apply_animation_choices()
         self._refresh_variant_bar()
-        if self._safe_set_time(Usd.TimeCode(self.time_var.get()), force=True):
+        if self._safe_set_time(self._update_playback_range(self.viewport.time_code), force=True):
             self.status.config(text=f"Hot-reloaded: {os.path.basename(self.stage_path)}")
 
     def _safe_set_time(self, time_code, force=False):
@@ -234,7 +238,9 @@ class USDViewerTk(tk.Tk):
         self.lbl_filename.config(text=filename)
         self.btn_open.config(text="Open Another USD File")
 
-        initial_time = self._setup_playback_range()
+        self.animation_choices = {}
+        self.fps = self.stage.GetFramesPerSecond() or 24.0
+        initial_time = self._update_playback_range()
         self._refresh_variant_bar()
         self.viewport.load_stage(self.stage, initial_time)
 
@@ -246,39 +252,77 @@ class USDViewerTk(tk.Tk):
     def _refresh_variant_bar(self):
         for child in self.variant_bar.winfo_children():
             child.destroy()
-        choices = variants.list_choices(self.stage)
-        for name, options, selection in choices:
-            tk.Label(self.variant_bar, text=f"{name}:").pack(side=tk.LEFT)
+        variant_choices = variants.list_choices(self.stage)
+        # An animation variant set is the animation dropdown; rebinding on top
+        # of it would override whatever it selects.
+        variant_choices.sort(key=lambda choice: choice[0] not in animations.VARIANT_SET_NAMES)
+        dropdowns = [("Animation" if name in animations.VARIANT_SET_NAMES else name, options, selection,
+                      lambda option, name=name: self.on_variant_changed(name, option))
+                     for name, options, selection in variant_choices]
+        if not self._has_animation_variant_set():
+            dropdowns = [(label, list(options), current,
+                          lambda option, binder=binder, options=options:
+                              self.on_animation_changed(binder, options[option]))
+                         for label, binder, options, current in animations.list_choices(self.stage)
+                         ] + dropdowns
+        for label, options, selection, on_select in dropdowns:
+            tk.Label(self.variant_bar, text=f"{label}:").pack(side=tk.LEFT)
             var = tk.StringVar(value=selection or "(none)")
-            menu = tk.OptionMenu(self.variant_bar, var, *options,
-                                 command=lambda option, name=name: self.on_variant_changed(name, option))
+            menu = tk.OptionMenu(self.variant_bar, var, *options, command=on_select)
             menu.pack(side=tk.LEFT, padx=(2, 10))
-        if choices:
+        if dropdowns:
             self.variant_bar.pack(side=tk.TOP, fill=tk.X, padx=5, pady=(0, 5), before=self.viewport)
         else:
             self.variant_bar.pack_forget()
         self.after_idle(self._apply_dynamic_minsize)
 
     def on_variant_changed(self, set_name, option):
-        time_code = self.viewport.time_code
+        is_animation = set_name in animations.VARIANT_SET_NAMES
         variants.select(self.stage, set_name, option)
-        self.viewport.load_stage(self.stage, time_code, keep_camera_if_same_bounds=True)
-        self.status.config(text=f"Variant {set_name}: {option}")
+        self._apply_animation_choices()
+        # A new animation starts from its beginning, seen from the same spot.
+        time_code = self._update_playback_range(None if is_animation else self.viewport.time_code)
+        self.viewport.load_stage(self.stage, time_code, keep_camera_if_same_bounds=not is_animation,
+                                 keep_camera=is_animation)
+        self.status.config(text=f"{'Animation' if is_animation else f'Variant {set_name}'}: {option}")
         # A variant can bring its own nested sets. Deferred because this runs
         # inside the callback of a menu the refresh destroys.
         self.after_idle(self._refresh_variant_bar)
 
-    def _setup_playback_range(self):
-        has_range = self.stage.HasAuthoredTimeCodeRange()
-        start = self.stage.GetStartTimeCode()
-        end = self.stage.GetEndTimeCode()
-        self.fps = self.stage.GetFramesPerSecond() or 24.0
+    def on_animation_changed(self, binder_path, animation_path):
+        self.animation_choices[binder_path] = animation_path
+        self._apply_animation_choices()
+        time_code = self._update_playback_range()
+        self.viewport.reload_animation(time_code)
+        self.status.config(text=f"Animation: {animation_path.name}")
 
-        self.time_slider.config(from_=start, to=end,
-                                 state=tk.NORMAL if has_range else tk.DISABLED)
-        self.time_var.set(start)
-        self.btn_play.config(state=tk.NORMAL if has_range else tk.DISABLED)
-        return Usd.TimeCode(start) if has_range else Usd.TimeCode.Default()
+    def _apply_animation_choices(self):
+        for binder_path, animation_path in self.animation_choices.items():
+            animations.select(self.stage, binder_path, animation_path)
+
+    def _has_animation_variant_set(self):
+        return any(name in animations.VARIANT_SET_NAMES for name, _, _ in variants.list_choices(self.stage))
+
+    def _update_playback_range(self, time_code=None):
+        """Fit the slider to the current animation. Returns the time code to
+        show: `time_code` kept inside the range, or the start without one."""
+        bounds = animations.time_range(self.stage, self._has_animation_variant_set())
+        if bounds is None and self.stage.HasAuthoredTimeCodeRange():
+            bounds = (self.stage.GetStartTimeCode(), self.stage.GetEndTimeCode())
+        start, end = bounds or (0.0, 0.0)
+
+        value = start
+        if time_code is not None and not time_code.IsDefault():
+            value = min(max(time_code.GetValue(), start), end)
+
+        state = tk.NORMAL if bounds else tk.DISABLED
+        if not bounds:
+            self.stop_playback()
+        self.time_slider.config(from_=start, to=end, state=tk.NORMAL)
+        self.time_var.set(value)
+        self.time_slider.config(state=state)
+        self.btn_play.config(state=state)
+        return Usd.TimeCode(value) if bounds else Usd.TimeCode.Default()
 
     def on_scrub(self, value):
         if self.stage is None:

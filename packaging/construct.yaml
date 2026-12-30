@@ -17,6 +17,7 @@ icon_image: icon.ico
 license_file: LICENSE.txt
 
 extra_files:
+  - ../animations.py: animations.py
   - ../app.py: app.py
   - ../constants.py: constants.py
   - ../file_association.py: file_association.py

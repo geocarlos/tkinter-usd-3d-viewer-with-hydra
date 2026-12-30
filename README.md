@@ -77,11 +77,12 @@ Click **Open USD File** to load a stage, then:
 | Zoom | Mouse wheel |
 | Reset view | "Reset View" button |
 | Change shading | "Shading" dropdown |
+| Switch animation | "Animation" dropdown (shown when the stage has more than one) |
 | Switch variant | Variant dropdowns (shown when the stage has variants) |
 | Toggle bounding box | "Bounding Box" checkbox |
 | Toggle grid | "Grid" checkbox |
 | Change background | "Background" dropdown |
-| Scrub time | Time slider (enabled when the stage has an authored time-code range) |
+| Scrub time | Time slider (spans the selected animation, or the stage's authored time-code range) |
 | Play/pause animation | "Play" button |
 
 ## Project Structure
@@ -90,6 +91,7 @@ Click **Open USD File** to load a stage, then:
 | --- | --- |
 | `app.py` | Entry point — launches the Tk application, optionally opening a file given on the command line |
 | `main_window.py` | `USDViewerTk` — the main window: toolbar, playback controls, file loading, and hot-reload |
+| `animations.py` | Lists and switches `SkelAnimation` bindings on the session layer, and gives each animation's playback range |
 | `variants.py` | Lists and switches the default prim's variant sets, on the session layer |
 | `file_association.py` | Windows Explorer integration (`--register` / `--unregister`), per user |
 | `viewport.py` | `USDGLViewport` — the OpenGL Tkinter widget: orbit camera, Hydra (`UsdImagingGL.Engine`) rendering, grid/bbox overlays, mouse input |
